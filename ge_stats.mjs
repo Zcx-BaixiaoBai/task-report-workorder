@@ -27,11 +27,20 @@ export function yesterdayCN(d = new Date()) {
 async function apiGet(path, params = {}, retryAuth = true) {
   const token = await getToken();
   const qs = new URLSearchParams(params).toString();
-  const res = await fetch(`${API}${path}${qs ? "?" + qs : ""}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(60000),
-  });
-  const j = await res.json();
+  let j;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(`${API}${path}${qs ? "?" + qs : ""}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(60000),
+      });
+      j = await res.json();
+      break;
+    } catch (e) {
+      if (attempt >= 3) throw new Error(`接口 ${path} 请求失败(重试3次): ${String(e.message || e).slice(0, 100)}`);
+      await new Promise((r) => setTimeout(r, 3000 * attempt));
+    }
+  }
   if (j.code === 401 && retryAuth) {
     // token 失效: 删缓存重登再试一次
     const { login } = await import("./ge_login.mjs");

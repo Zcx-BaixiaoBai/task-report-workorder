@@ -171,7 +171,15 @@ function buildSelfDigest(stats) {
 
 // ---- main ----
 await mkdir(join(__dirname, "data"), { recursive: true });
-const stats = await runStats({ date });
+let stats;
+try {
+  stats = await runStats({ date });
+} catch (e) {
+  const reason = String(e.message || e).slice(0, 200);
+  log("统计失败(任务系统 list 接口可能超时/不可用): " + reason);
+  console.log(JSON.stringify({ ok: false, date, reason: "stats-failed", error: reason }));
+  process.exit(1);
+}
 await writeFile(join(__dirname, "data", `stats-${date}.json`), JSON.stringify(stats, null, 2));
 log(`统计完成: 全量 ${stats.workorderTotal} 单, 快照已存 data/stats-${date}.json`);
 
