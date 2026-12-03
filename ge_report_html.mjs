@@ -166,6 +166,22 @@ function kpiCard(k, v, cls) {
   return `<div class="kpi ${cls}"><div class="v">${v}</div><div class="k">${k}</div></div>`;
 }
 
+function urgentHTML(stats) {
+  const urg = stats.urgent || [];
+  const us = stats.urgentSummary || {};
+  if (!urg.length) return "";
+  const rows = urg.map((u) => {
+    const o = ownerOf(u.projectId, u.busSubcategory);
+    const od = u.overdueDays > 0
+      ? `<span style="color:#dc2626;font-weight:700">逾期 ${u.overdueDays} 天</span>`
+      : `<span style="color:#ea580c;font-weight:700">今日到期</span>`;
+    const cat = (u.busCategoryDesc || u.busSubcategoryDesc || u.busCategory || "").replace(/\(.+\)$/, "");
+    return `<tr><td>${esc(u.project)}</td><td>${esc(cat)}</td><td>${esc(u.title)}</td><td style="font-variant-numeric:tabular-nums">${u.deadline}</td><td>${od}</td><td>${o && o.name ? esc(o.name) : `<span style="color:#dc2626;font-size:12px">未配置</span>`}</td></tr>`;
+  }).join("");
+  return `<h1 class="sec">⚠️ 到期未完成 ${urg.length} 单（已逾期 ${us.overdue || 0}、今日到期 ${us.dueToday || 0}）</h1>
+<section class="proj"><div class="tbl-wrap"><table><thead><tr><th>项目</th><th>类型</th><th>工单</th><th>完成期限</th><th>逾期情况</th><th>负责人</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
 function render(stats, analysis) {
   const want = (stats.projects || []).filter(matchProject);
   const suggestions = buildSuggestions(want, ownerOf);
@@ -344,7 +360,7 @@ function render(stats, analysis) {
 </div>
 <div class="kpis">${kpiCard("进行中(截至昨日)", grand.ongoing_total, hot(grand.ongoing_total, "ongoing"), KPI_ICONS.ongoing)}${kpiCard("昨日新增", grand.new_today, "", KPI_ICONS.new)}${kpiCard("未完成(截至昨日)", grand.unfinished_total, "", KPI_ICONS.unfinished)}${kpiCard("昨日新增未完成", grand.new_today_unfinished, "warm", KPI_ICONS.newUnfin)}${kpiCard("昨日完成", grand.finished_today, "good", KPI_ICONS.finished)}</div>
 ${efficiencyHTML(analysis)}${trendHTML(analysis)}${aiInsightsHTML(analysis, suggestions)}
-<main>${projectHTML}
+<main>${urgentHTML(stats)}${projectHTML}
 <h1 class="sec">负责人汇总（跨项目，按进行中排序）</h1>
 <section class="proj"><div class="tbl-wrap"><table><thead><tr><th>负责人</th><th class="num">进行中</th><th class="num">昨日新增</th><th class="num">未完成</th><th class="num">昨日新增未完成</th><th class="num">昨日完成</th><th class="num">总单数</th></tr></thead><tbody>${ownerRows || `<tr><td colspan="7" class="empty">暂无已配置负责人</td></tr>`}</tbody></table></div></section>
 </main>

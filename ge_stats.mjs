@@ -118,6 +118,7 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
   };
   const byTag = new Map();                                    // 全局: tagValue -> metrics
   const byProj = new Map();                                   // projectId -> {name, totals, byTag: Map}
+  const urgent = [];                                          // 未完成且有期限、deadline<=报告日 的工单(逾期/今日到期)
   for (const r of rows) {
     const key = r.busSubcategory || "_unknown";
     const created = String(r.createTime || "").slice(0, 10);
@@ -130,6 +131,19 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
     accumulate(pj.totals, r, created, finished);
     if (!pj.byTag.has(key)) pj.byTag.set(key, blank());
     accumulate(pj.byTag.get(key), r, created, finished);
+    if (r.taskStatus === "1" && r.deadline) {
+      const dl = String(r.deadline).slice(0, 10);
+      if (dl <= date) {
+        const overdueDays = Math.round((new Date(date + "T00:00:00+08:00") - new Date(dl + "T00:00:00+08:00")) / 86400000);
+        urgent.push({
+          id: r.taskRequestid, title: r.taskTitle || r.busCategoryDesc || "",
+          projectId: r.taskCompany, project: r.taskCompanyName || projMap.get(r.taskCompany) || String(r.taskCompany),
+          busCategory: r.busCategory, busCategoryDesc: r.busCategoryDesc,
+          busSubcategory: r.busSubcategory, busSubcategoryDesc: r.busSubcategoryDesc,
+          deadline: dl, overdueDays,
+        });
+      }
+    }
   }
   const decorate = (value, m) => {
     const t = tagMap.get(value);
@@ -148,7 +162,9 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
     .sort((a, b) => b.totals.all_total - a.totals.all_total);
   const totals = blank();
   for (const t of tagStats) for (const k of Object.keys(totals)) totals[k] += t[k];
-  return { date, generatedAt: new Date().toISOString(), workorderTotal: rows.length, totals, tags: tagStats, projects: projectStats };
+  urgent.sort((a, b) => (a.deadline < b.deadline ? -1 : a.deadline > b.deadline ? 1 : 0));
+  const urgentSummary = { total: urgent.length, overdue: urgent.filter((u) => u.overdueDays > 0).length, dueToday: urgent.filter((u) => u.overdueDays === 0).length };
+  return { date, generatedAt: new Date().toISOString(), workorderTotal: rows.length, totals, tags: tagStats, projects: projectStats, urgent, urgentSummary };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

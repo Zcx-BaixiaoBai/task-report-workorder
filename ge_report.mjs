@@ -166,6 +166,20 @@ function buildSelfDigest(stats) {
       L.push(`  · ${t.label}：进行中 ${t.ongoing_total} ｜ 新增 ${t.new_today} ｜ 未完成 ${t.unfinished_total} ｜ 新增未完成 ${t.new_today_unfinished} ｜ 完成 ${t.finished_today}`);
     }
   }
+  // 今日到期 / 已逾期 的未完成工单(周期性任务巡检/维保/普查等按 deadline)
+  const urg = stats.urgent || [];
+  if (urg.length) {
+    const us = stats.urgentSummary || {};
+    L.push('');
+    L.push(`⚠️ 到期未完成 ${urg.length} 单（已逾期 ${us.overdue || 0}、今日到期 ${us.dueToday || 0}）：`);
+    for (const u of urg.slice(0, 40)) {
+      const o = ((config.projectOwners || {})[String(u.projectId)] || {})[u.busSubcategory];
+      const tag = (u.busCategoryDesc || u.busSubcategoryDesc || u.busCategory || '').replace(/\(.+\)$/, "");
+      const od = u.overdueDays > 0 ? `逾期${u.overdueDays}天` : "今日到期";
+      L.push(`  · [${u.project}] ${tag}｜${u.title}｜期限 ${u.deadline}（${od}）｜负责人：${o && o.name ? o.name : "未配置"}`);
+    }
+    if (urg.length > 40) L.push(`  … 其余 ${urg.length - 40} 单详见晨报 HTML`);
+  }
   return L.join('\n');
 }
 
