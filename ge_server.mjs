@@ -54,6 +54,10 @@ const server = createServer(async (req, res) => {
           const catKey = String(x.dictValue).split("_")[0];
           return { value: x.dictValue, label: x.dictLabel, category: catKey, categoryLabel: catKey };
         });
+        // 离线兜底也保留周期任务虚拟标签(与 ge_stats.fetchDicts 一致)
+        for (const [v, label] of Object.entries({ gcxj: "工程巡检", gcwb: "工程维保", pzpc: "品质普查", apjc: "安全检查", aqpx: "安全培训", aqpc: "安全普查", zxpc: "秩序普查" })) {
+          tags.push({ value: `_cat_${v}`, label, category: "periodic", categoryLabel: "周期性任务", isCategory: true });
+        }
         users = [];
         try {
           const pj = JSON.parse(await readFile(join(__dirname, "projects.json"), "utf8"));

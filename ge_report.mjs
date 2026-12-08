@@ -173,7 +173,7 @@ function buildSelfDigest(stats) {
     L.push('');
     L.push(`⚠️ 到期未完成 ${urg.length} 单（已逾期 ${us.overdue || 0}、今日到期 ${us.dueToday || 0}）：`);
     for (const u of urg.slice(0, 40)) {
-      const o = ((config.projectOwners || {})[String(u.projectId)] || {})[u.busSubcategory];
+      const o = ((config.projectOwners || {})[String(u.projectId)] || {})[u.tagKey || u.busSubcategory];
       const tag = (u.busCategoryDesc || u.busSubcategoryDesc || u.busCategory || '').replace(/\(.+\)$/, "");
       const od = u.overdueDays > 0 ? `逾期${u.overdueDays}天` : "今日到期";
       L.push(`  · [${u.project}] ${tag}｜${u.title}｜期限 ${u.deadline}（${od}）｜负责人：${o && o.name ? o.name : "未配置"}`);

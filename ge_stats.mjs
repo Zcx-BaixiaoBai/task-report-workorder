@@ -65,6 +65,13 @@ export async function fetchAllWorkorders() {
   return rows;
 }
 
+// 周期任务(巡检/维保/普查等)只挂业务大类, busSubcategory 为空;
+// 这类工单没有子类可配负责人, 故用虚拟标签 _cat_<大类> 作为统计与负责人配置键。
+const PERIODIC_CATEGORY_LABELS = {
+  gcxj: "工程巡检", gcwb: "工程维保", pzpc: "品质普查", apjc: "安全检查",
+  aqpx: "安全培训", aqpc: "安全普查", zxpc: "秩序普查",
+};
+
 export async function fetchDicts() {
   const sub = await apiGet("/system/dict/data/type/business_subcategory");
   let cat = [];
@@ -81,7 +88,14 @@ export async function fetchDicts() {
   });
   // 去重: 同 dictValue 可能出现两次(如 aispbj_08)
   const seen = new Set();
-  return tags.filter((t) => (seen.has(t.value) ? false : seen.add(t.value)));
+  const uniq = tags.filter((t) => (seen.has(t.value) ? false : seen.add(t.value)));
+  // 已知周期任务大类补一条虚拟标签, 如 _cat_gcxj→工程巡检;
+  // 其余大类是否出现由 runStats 按实际工单动态发现, 避免把无关字典项塞进配置页。
+  for (const [v, label] of Object.entries(PERIODIC_CATEGORY_LABELS)) {
+    const value = `_cat_${v}`;
+    if (!seen.has(value)) { seen.add(value); uniq.push({ value, label, category: "periodic", categoryLabel: "周期性任务", isCategory: true }); }
+  }
+  return uniq;
 }
 
 export async function fetchProjects() {
@@ -101,6 +115,9 @@ export async function fetchUsers() {
 export async function runStats({ date = todayCN(), asOf = null } = {}) {
   const [rows, tags, projects] = await Promise.all([fetchAllWorkorders(), fetchDicts(), fetchProjects()]);
   const tagMap = new Map(tags.map((t) => [t.value, t]));
+  const catTagSet = new Set(tags.filter((t) => t.isCategory).map((t) => t.value));
+  const subCatSet = new Set(tags.filter((t) => !t.isCategory).map((t) => t.category));
+  const dynLabels = new Map(); // 数据中新出现、字典未预置的周期大类: _cat_x -> 中文名
   const projMap = new Map(projects.map((p) => [p.id, p.name]));
   const blank = () => ({ ongoing_total: 0, new_today: 0, unfinished_total: 0, new_today_unfinished: 0, finished_today: 0, finished_total: 0, voided_total: 0, all_total: 0 });
   const accumulate = (m, r, created, finished) => {
@@ -120,7 +137,10 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
   const byProj = new Map();                                   // projectId -> {name, totals, byTag: Map}
   const urgent = [];                                          // 未完成且有期限、deadline<=报告日 的工单(逾期/今日到期)
   for (const r of rows) {
-    const key = r.busSubcategory || "_unknown";
+    // 周期任务没有子类: 按大类归到 _cat_<大类>, 其余无子类历史数据仍归"未分类"
+    const cat = r.busCategory ? String(r.busCategory) : "";
+    const key = r.busSubcategory || (cat && (catTagSet.has(`_cat_${cat}`) || !subCatSet.has(cat)) ? `_cat_${cat}` : "_unknown");
+    if (key.startsWith("_cat_") && !tagMap.has(key)) dynLabels.set(key, r.busCategoryDesc || cat);
     const created = String(r.createTime || "").slice(0, 10);
     const finished = String(r.finishTime || "").slice(0, 10);
     if (!byTag.has(key)) byTag.set(key, blank());
@@ -140,13 +160,16 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
           projectId: r.taskCompany, project: r.taskCompanyName || projMap.get(r.taskCompany) || String(r.taskCompany),
           busCategory: r.busCategory, busCategoryDesc: r.busCategoryDesc,
           busSubcategory: r.busSubcategory, busSubcategoryDesc: r.busSubcategoryDesc,
-          deadline: dl, overdueDays,
+          tagKey: key, deadline: dl, overdueDays,
         });
       }
     }
   }
   const decorate = (value, m) => {
     const t = tagMap.get(value);
+    if (!t && value.startsWith("_cat_")) {
+      return { value, label: dynLabels.get(value) || value.slice(5), category: "periodic", categoryLabel: "周期性任务", ...m };
+    }
     return {
       value,
       label: t ? t.label : (value === "_unknown" ? "未分类" : value),

@@ -171,7 +171,7 @@ function urgentHTML(stats) {
   const us = stats.urgentSummary || {};
   if (!urg.length) return "";
   const rows = urg.map((u) => {
-    const o = ownerOf(u.projectId, u.busSubcategory);
+    const o = ownerOf(u.projectId, u.tagKey || u.busSubcategory);
     const od = u.overdueDays > 0
       ? `<span style="color:#dc2626;font-weight:700">逾期 ${u.overdueDays} 天</span>`
       : `<span style="color:#ea580c;font-weight:700">今日到期</span>`;
