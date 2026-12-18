@@ -277,8 +277,22 @@ if (sendTo === "self") {
   let result = null;
   if (dryRun) { result = { ok: true, dryRun: true, message: digest }; log(`[dry-run] 发本人:\n${digest}`); }
   else if (feishuOn) { result = await sendFeishu(selfId, digest); log(`日报已发本人(${selfId.slice(0, 12)}…): ${result.ok ? "成功" : "失败 " + result.detail}`); }
-  await writeFile(join(__dirname, "data", `push-log-${date}.json`), JSON.stringify({ mode: "self", recipient: selfId, result, totals: stats.totals }, null, 2));
-  console.log(JSON.stringify({ ok: !!result?.ok, date, mode: "self", recipient: selfId, totals: stats.totals, result }, null, 2));
+  // 可视化图片(HTML→PNG→飞书), 失败不影响文字日报
+  let visual = null;
+  if (!dryRun && feishuOn && config.notify?.sendVisual !== false) {
+    try {
+      const { stdout } = await run(process.execPath, [join(__dirname, "ge_daily_visual.mjs"), `--date=${date}`, "--send"], {
+        cwd: __dirname, timeout: 240000, maxBuffer: 2 * 1024 * 1024,
+      });
+      visual = { ok: true, detail: String(stdout).trim().split("\n").slice(-1)[0].slice(0, 500) };
+      log("可视化图片已发本人: 成功");
+    } catch (e) {
+      visual = { ok: false, detail: String(e.stdout || e.message || e).slice(0, 200) };
+      log(`可视化图片发送失败(不影响文字日报): ${visual.detail}`);
+    }
+  }
+  await writeFile(join(__dirname, "data", `push-log-${date}.json`), JSON.stringify({ mode: "self", recipient: selfId, result, visual, totals: stats.totals }, null, 2));
+  console.log(JSON.stringify({ ok: !!result?.ok, date, mode: "self", recipient: selfId, totals: stats.totals, result, visual }, null, 2));
   process.exit(result?.ok ? 0 : 1);
 }
 

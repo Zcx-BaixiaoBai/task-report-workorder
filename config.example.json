@@ -9,8 +9,11 @@
     "sendTo": "self",
     "selfFeishuId": "ou_填入你自己的飞书open_id",
     "fallbackFeishuId": "ou_同上",
-    "channels": ["feishu"],
-    "emailFrom": "your-agent-mailbox@example.com"
+    "channels": [
+      "feishu"
+    ],
+    "emailFrom": "your-agent-mailbox@example.com",
+    "sendVisual": true
   },
   "ocr": {
     "apiBase": "",

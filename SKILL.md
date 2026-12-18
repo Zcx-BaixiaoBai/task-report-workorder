@@ -17,13 +17,15 @@ description: 金鹰智慧物业运营平台（任务/工单系统）的每日工
 4. **技工完成榜**：读工单详情时间线（`/task/request/pc/instpage` 的 `comments`）归因到最后一位人工处置人（排除 admin/AI/登录账号本人），输出今日完成单量降序 + 近30日累计；台账 `data/technician_ledger.json`，首次用 `node ge_backfill_technicians.mjs 30` 回填。
 5. **多维分析**：专业累计 TOP（综合维修/电工/电梯/秩序/环境等）、死单预警（滞留≥30/60天、最久天数、最久单示例）、同题重复未完成（按标题归一化，排除"维修报事"等通用标题），并自动生成 5 条建议（负荷集中、专业主攻、滞留清理、重复单根因、周期任务销项）。
 6. **推送**：飞书私信（机器人或个人身份）+ 邮件双通道；支持"只发本人"或"按负责人群发"。
-7. **HTML 晨报**：美观的可视化分析报告（KPI 卡 + 按项目/标签明细 + 负责人落实 + 建议），可选 AI 洞察与 PDF 导出。
-8. **配置前端**：本地网页，选项目、维护"项目→技能标签→负责人"映射（周期任务在"周期性任务"分组里）。
+7. **可视化日报图**：把技工榜/专业 TOP/死单/重复单/建议渲染成 HTML 仪表盘，用 Chrome headless 截图为 PNG 发飞书图片；日报推送时自动附带（`notify.sendVisual`，默认开）。
+8. **HTML 晨报**：美观的可视化分析报告（KPI 卡 + 按项目/标签明细 + 负责人落实 + 建议），可选 AI 洞察与 PDF 导出。
+9. **配置前端**：本地网页，选项目、维护"项目→技能标签→负责人"映射（周期任务在"周期性任务"分组里）。
 
 ## 前置条件
 
 - **Node.js ≥ 18**。
 - **lark-cli**（飞书 CLI）、**agently-cli**（邮件）——各自 `auth login` 一次。
+- **Chrome**（可选，仅可视化图片需要）：本机 Chrome 或设置 `CHROME_PATH` 指向可执行文件。
 - **验证码识别（多模态视觉）**：推荐配置任意 **OpenAI 兼容视觉 API**（见下"验证码 OCR 配置"）；未配置时自动回退 `mmx` CLI（MiniMax）。
 - 使用者需有该工单系统的账号，以及一个能收飞书私信的飞书账号。
 
@@ -108,7 +110,8 @@ node ge_feishu_directory.mjs       # 拉飞书全量通讯录(需应用通讯录
 | `ge_stats.mjs` | 拉全量工单 + 字典 + 项目，按项目×标签聚合，另算死单/重复单，导出 `runStats()` |
 | `ge_technicians.mjs` | 技工完成归因(读 instpage 时间线) + 台账 + 今日/近30日榜 |
 | `ge_backfill_technicians.mjs` | 一次性回填近 N 天技工完成台账 |
-| `ge_report.mjs` | 日报推送主脚本(self/owners 两模式 + 多维分析 + 建议 + 兜底) |
+| `ge_daily_visual.mjs` | 生成可视化 HTML 仪表盘 → Chrome 截图 PNG → 飞书图片消息 |
+| `ge_report.mjs` | 日报推送主脚本(self/owners 两模式 + 多维分析 + 建议 + 可视化图 + 兜底) |
 | `ge_report_html.mjs` | 昨日 HTML 晨报生成器 |
 | `ge_server.mjs` | 本地配置前端服务(仅监听 127.0.0.1) |
 | `ge_feishu_directory.mjs` | 飞书全量通讯录枚举 |
