@@ -22,7 +22,11 @@ const DEFAULT_CHROME = process.platform === "win32"
 const CHROME = process.env.CHROME_PATH || DEFAULT_CHROME;
 const log = (...a) => console.error("[visual]", ...a);
 
-const stats = await runStats({ date, withTechnicians: true });
+// --stats=data/stats-YYYY-MM-DD.json 时复用日报快照, 保证文字与图片口径一致
+const statsArg = args.find((a) => a.startsWith("--stats="))?.split("=")[1];
+const stats = statsArg
+  ? JSON.parse(await readFile(join(__dirname, statsArg), "utf8"))
+  : await runStats({ date, withTechnicians: true });
 await mkdir(join(__dirname, "data"), { recursive: true });
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -56,9 +60,26 @@ if (dup.groups?.[0]) advice.push(`同题重复最多「${dup.groups[0].title}」
 if (periodicUrgent) advice.push(`周期任务逾期 ${periodicUrgent} 单，建议今日派工销项。`);
 if (net > 0 && advice.length < 5) advice.push(`今日净增 ${net} 单（新增 ${t.new_today} / 完成 ${t.finished_today}），处置产能偏紧。`);
 
-const projectChips = (stats.projects || []).filter((p) => p.totals.all_total).map((p) => `
-  <div class="proj"><div class="pn">${esc(p.name.replace(/^南京金鹰世界-/, ""))}</div>
-  <div class="pv">进行中 <b>${num(p.totals.ongoing_total)}</b> · 新增 ${num(p.totals.new_today)} · 完成 ${num(p.totals.finished_today)}</div></div>`).join("");
+// 项目 × 技能标签五指标表
+const projectCards = (stats.projects || []).filter((p) => p.totals.all_total).map((p) => {
+  const rows = p.tags.filter((t) => t.ongoing_total > 0 || t.new_today > 0 || t.finished_today > 0).map((t) => `
+    <tr><td class="tag">${esc(t.label)}</td>
+      <td class="${t.ongoing_total >= 10 ? "hot" : ""}">${num(t.ongoing_total)}</td>
+      <td class="${t.new_today > 0 ? "warm" : "mut"}">${num(t.new_today)}</td>
+      <td>${num(t.unfinished_total)}</td>
+      <td class="${t.new_today_unfinished > 0 ? "warm" : "mut"}">${num(t.new_today_unfinished)}</td>
+      <td class="${t.finished_today > 0 ? "good" : "mut"}">${num(t.finished_today)}</td></tr>`).join("");
+  return `<div class="card pcard">
+    <h2>${esc(p.name)}</h2>
+    <div class="hint">共 ${num(p.totals.all_total)} 单 · 进行中 ${num(p.totals.ongoing_total)} · 今日新增 ${num(p.totals.new_today)} · 今日完成 ${num(p.totals.finished_today)}</div>
+    <table class="pt"><thead><tr><th>技能标签</th><th>进行中</th><th>今日新增</th><th>未完成</th><th>新增未完成</th><th>今日完成</th></tr></thead>
+    <tbody>${rows}
+      <tr class="total"><td>合计</td><td>${num(p.totals.ongoing_total)}</td><td>${num(p.totals.new_today)}</td><td>${num(p.totals.unfinished_total)}</td><td>${num(p.totals.new_today_unfinished)}</td><td>${num(p.totals.finished_today)}</td></tr>
+    </tbody></table></div>`;
+});
+const projLeft = projectCards[0] || "";
+const projRight = projectCards.slice(1).join("");
+const adviceCard = `<div class="card"><h2>今日建议</h2><div class="hint">由当日数据自动生成</div><ol class="advice">${advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ol></div>`;
 
 const techRows = techTop.map((x, i) => `
   <div class="bar-row"><div class="bname">${i + 1}. ${esc(x.name)}</div>
@@ -97,11 +118,16 @@ const html = `<!DOCTYPE html>
   .kpi .v { font-size:34px; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
   .kpi .k { font-size:12px; color:#6b7280; margin-top:2px; }
   .kpi.red .v { color:#dc2626; } .kpi.blue .v { color:#1456f0; } .kpi.green .v { color:#16a34a; }
-  .projs { display:flex; gap:12px; margin:6px 0 20px; }
-  .proj { flex:1; background:#f7f8fa; border-radius:12px; padding:12px 16px; display:flex; align-items:center; gap:16px; }
-  .proj .pn { font-weight:700; font-size:15px; }
-  .proj .pv { color:#6b7280; font-size:12.5px; font-variant-numeric:tabular-nums; }
-  .proj .pv b { color:#222; }
+  .grid.tables { margin:6px 0 18px; }
+  .pcard { padding-bottom:8px; }
+  table.pt { width:100%; border-collapse:collapse; font-size:12px; }
+  table.pt th { text-align:right; color:#6b7280; font-weight:600; padding:5px 6px; border-bottom:1px solid #e8eaee; font-size:11px; white-space:nowrap; }
+  table.pt th:first-child, table.pt td:first-child { text-align:left; }
+  table.pt td { padding:5px 6px; border-bottom:1px solid #f2f3f5; text-align:right; font-variant-numeric:tabular-nums; }
+  table.pt td.tag { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:180px; }
+  table.pt tr:last-child td { border-bottom:none; }
+  table.pt tr.total td { border-top:2px solid #222; font-weight:700; padding-top:8px; }
+  .hot { color:#dc2626; font-weight:700; } .warm { color:#ea580c; } .good { color:#16a34a; } .mut { color:#b0b6c0; }
   .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
   .card { border:1px solid #e8eaee; border-radius:16px; padding:18px 20px 14px; }
   .card h2 { font-size:16px; margin:0 0 2px; letter-spacing:-.01em; }
@@ -150,7 +176,10 @@ const html = `<!DOCTYPE html>
     <div class="kpi ${net > 0 ? "red" : "green"}"><div class="v">${net > 0 ? "+" : ""}${num(net)}</div><div class="k">今日净增</div></div>
     <div class="kpi red"><div class="v">${num(stats.urgentSummary?.total || 0)}</div><div class="k">到期未完成</div></div>
   </div>
-  <div class="projs">${projectChips}</div>
+  <div class="grid tables">
+    ${projLeft}
+    <div>${projRight}<div style="height:18px"></div>${adviceCard}</div>
+  </div>
   <div class="grid">
     <div class="card">
       <h2>技工完成榜 · 今日</h2><div class="hint">按完成单量降序 · 已归因 ${num(tech.attributed)}/${num(tech.total)} 单</div>
@@ -175,10 +204,6 @@ const html = `<!DOCTYPE html>
       <ul class="items">${dupItems || `<li class="empty">无</li>`}</ul>
     </div>
   </div>
-  <div class="card" style="margin-top:18px">
-    <h2>今日建议</h2><div class="hint">由当日数据自动生成</div>
-    <ol class="advice">${advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ol>
-  </div>
   <div class="foot"><span>数据来源：金鹰智慧物业运营平台 · /prod-api/task/request/list?searchType=10</span><span>生成 ${new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}</span></div>
 </body></html>`;
 
@@ -190,7 +215,7 @@ log("HTML:", htmlPath);
 await run(CHROME, [
   "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
   `--user-data-dir=${join(tmpdir(), `chrome-visual-${process.pid}`)}`,
-  "--window-size=1240,1430",
+  "--window-size=1240,2280",
   `--screenshot=${pngPath}`,
   pathToFileURL(htmlPath).href,
 ], { timeout: 90000, maxBuffer: 4 * 1024 * 1024 });

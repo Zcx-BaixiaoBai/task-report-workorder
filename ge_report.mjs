@@ -281,7 +281,7 @@ if (sendTo === "self") {
   let visual = null;
   if (!dryRun && feishuOn && config.notify?.sendVisual !== false) {
     try {
-      const { stdout } = await run(process.execPath, [join(__dirname, "ge_daily_visual.mjs"), `--date=${date}`, "--send"], {
+      const { stdout } = await run(process.execPath, [join(__dirname, "ge_daily_visual.mjs"), `--date=${date}`, `--stats=data/stats-${date}.json`, "--send"], {
         cwd: __dirname, timeout: 240000, maxBuffer: 2 * 1024 * 1024,
       });
       visual = { ok: true, detail: String(stdout).trim().split("\n").slice(-1)[0].slice(0, 500) };
