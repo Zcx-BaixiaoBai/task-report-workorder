@@ -11,6 +11,8 @@
 - **自动登录**：算术验证码（如 `3+5=?`）视觉识别 + 本地计算 + 失败重试；token 过期自动重登。
 - **统计**：按项目×技能标签聚合：进行中累计 / 今日新增 / 未完成累计 / 今日新增未完成 / 今日完成。巡检/维保/普查等**周期任务**没有子类，按业务大类单独统计（标签键 `_cat_<大类>`，负责人也用该键配置）。
 - **到期/逾期**：未完成且 `deadline≤报告日` 的工单会单列，标注已逾期天数/今日到期及负责人。
+- **技工完成榜**：读工单详情时间线（`/task/request/pc/instpage` 的 comments）归因到最后一位人工处置人，输出**今日完成单量降序** + **近30日累计**；归因台账 `data/technician_ledger.json`，首次用 `node ge_backfill_technicians.mjs 30` 回填。
+- **多维分析**：专业累计 TOP（综合维修/电工/电梯等）、死单预警（滞留≥30/60天、最久多少天）、同题重复未完成（如某设备告警重复 52 单），并据此生成 5 条建议。
 - **推送**：飞书私信（机器人或个人身份）+ 邮件；`只发本人` 或 `按负责人群发` 两种模式。
 - **HTML 晨报**：KPI 卡 + 项目/标签明细 + 负责人落实 + 建议，可选 AI 洞察与 PDF 导出。
 - **配置前端**：本地网页维护"项目→技能标签→负责人"。
@@ -22,6 +24,7 @@ cp config.example.json config.json     # 生成真实配置(勿提交)
 # 编辑 config.json: username / password(或用环境变量 TRW_PASSWORD) / notify.selfFeishuId / report.projectIds
 lark-cli auth login && agently-cli auth login   # 首次授权
 node ge_report.mjs --dry-run           # 预览
+node ge_backfill_technicians.mjs 30    # 首次: 回填近30日技工完成台账(约3分钟)
 node ge_report.mjs                     # 推送
 node ge_server.mjs                     # 配置前端 http://127.0.0.1:8790
 node ge_report_html.mjs                # 昨日 HTML 晨报

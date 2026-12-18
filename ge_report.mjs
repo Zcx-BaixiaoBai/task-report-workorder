@@ -152,6 +152,31 @@ function buildFallbackDigest(stats, unreachable) {
   return L.join('\n');
 }
 
+// 数据驱动的建议(每日推送用)
+function buildAdvice(stats) {
+  const A = [];
+  const tech = stats.technicians;
+  if (tech?.today?.length) {
+    const top = tech.today[0];
+    const share = Math.round((top.count / Math.max(1, tech.attributed)) * 100);
+    if (tech.attributed >= 8 && share >= 35) A.push(`今日完成集中在 ${top.name}（${top.count} 单，占 ${share}%），建议核查派工是否均衡、避免单点过载。`);
+    if (tech.people <= 3 && tech.attributed >= 8) A.push(`今日仅 ${tech.people} 人有完成记录，建议确认其他技工是否在岗/接单。`);
+  }
+  const spec = [...(stats.tags || [])].filter((t) => ["wxbs", "wxbsnb", "zhgl", "sbbj", "ks"].includes(t.category)).sort((a, b) => b.all_total - a.all_total)[0];
+  if (spec && spec.ongoing_total > 0) A.push(`累计最多的专业是「${spec.label}」（累计 ${spec.all_total}、进行中 ${spec.ongoing_total}），建议作为本周主攻方向。`);
+  if (stats.stale?.count30) {
+    const pct = Math.round((stats.stale.count30 / Math.max(1, stats.totals.ongoing_total)) * 100);
+    A.push(`滞留≥30天 ${stats.stale.count30} 单，占积压 ${pct}%，建议按项目/负责人派单并设清理期限。`);
+  }
+  const g = stats.duplicates?.groups?.[0];
+  if (g) A.push(`同题重复最多「${g.title}」${g.count} 单，建议合并处置或排查重复建单根因（设备告警类优先查传感器/规则）。`);
+  const pu = (stats.urgent || []).filter((u) => String(u.tagKey).startsWith("_cat_"));
+  if (pu.length) A.push(`周期任务逾期 ${pu.length} 单（工程巡检/品质普查为主），建议今日派工销项。`);
+  const net = stats.totals.new_today - stats.totals.finished_today;
+  if (net > 0 && A.length < 5) A.push(`今日净增 ${net} 单（新增 ${stats.totals.new_today} / 完成 ${stats.totals.finished_today}），处置产能仍偏紧。`);
+  return A.slice(0, 5);
+}
+
 // 发给本人的完整日报(不群发负责人): 全局 + 各项目 + 各标签五指标
 function buildSelfDigest(stats) {
   const L = [];
@@ -165,6 +190,53 @@ function buildSelfDigest(stats) {
     for (const t of p.tags.filter((x) => x.ongoing_total > 0 || x.new_today > 0 || x.finished_today > 0)) {
       L.push(`  · ${t.label}：进行中 ${t.ongoing_total} ｜ 新增 ${t.new_today} ｜ 未完成 ${t.unfinished_total} ｜ 新增未完成 ${t.new_today_unfinished} ｜ 完成 ${t.finished_today}`);
     }
+  }
+  // 技工完成榜(按单量降序) + 近30日累计
+  const tech = stats.technicians;
+  if (tech && (tech.today?.length || tech.total)) {
+    L.push('');
+    L.push(`🧑‍🔧 今日完成榜（按单量降序）`);
+    if (tech.today?.length) {
+      tech.today.slice(0, 10).forEach((t, i) => L.push(`  ${i + 1}. ${t.name} ${t.count} 单`));
+      if (tech.today.length > 10) L.push(`  … 其余 ${tech.today.length - 10} 人`);
+      L.push(`  合计 ${tech.people} 人完成 ${tech.attributed} 单（已归因 ${tech.attributed}/${tech.total}${tech.failed ? `，${tech.failed} 单明细缺失` : ""}）`);
+    } else {
+      L.push('  今日暂无完成记录');
+    }
+    if (tech.rolling30?.length) L.push(`  近30日累计：${tech.rolling30.slice(0, 5).map((x) => `${x.name} ${x.count}`).join(" · ")}`);
+  } else if (tech?.error) {
+    L.push('');
+    L.push(`🧑‍🔧 今日完成榜：明细接口失败（${tech.error}）`);
+  }
+  // 专业累计榜(只看维修/综合/设备等人工专业, 排除 AI 告警与未分类)
+  const SPEC_CATS = new Set(["wxbs", "wxbsnb", "zhgl", "sbbj", "ks"]);
+  const specTop = (stats.tags || []).filter((t) => SPEC_CATS.has(t.category)).sort((a, b) => b.all_total - a.all_total).slice(0, 6);
+  if (specTop.length) {
+    L.push('');
+    L.push('📊 专业累计 TOP（按累计工单量）');
+    specTop.forEach((t, i) => L.push(`  ${i + 1}. ${t.label} ${t.all_total} 单（进行中 ${t.ongoing_total}）`));
+  }
+  // 死单 / 同题重复单
+  const st = stats.stale || {};
+  const dup = stats.duplicates || {};
+  if (st.count30 || dup.totalGroups) {
+    L.push('');
+    L.push('🪦 死单 / 重复单预警');
+    if (st.count30) {
+      L.push(`  · 滞留≥30天未完成 ${st.count30} 单（≥60天 ${st.count60}，最久 ${st.maxAge} 天）`);
+      for (const x of (st.oldest || []).slice(0, 3)) L.push(`    - [${x.project}] ${String(x.title).replace(/[\(（]\d+[\)）]$/, "")}（滞留 ${x.age} 天）`);
+    }
+    if (dup.totalGroups) {
+      L.push(`  · 同题重复未完成 ${dup.totalGroups} 组 / ${dup.totalOrders} 单`);
+      for (const g of (dup.groups || []).slice(0, 3)) L.push(`    - 「${g.title}」×${g.count}（${g.project}${g.maxAge ? `，最久 ${g.maxAge} 天` : ""}）`);
+    }
+  }
+  // 建议
+  const advice = buildAdvice(stats);
+  if (advice.length) {
+    L.push('');
+    L.push('💡 建议');
+    advice.forEach((a, i) => L.push(`  ${i + 1}. ${a}`));
   }
   // 今日到期 / 已逾期 的未完成工单(周期性任务巡检/维保/普查等按 deadline)
   const urg = stats.urgent || [];
@@ -187,7 +259,7 @@ function buildSelfDigest(stats) {
 await mkdir(join(__dirname, "data"), { recursive: true });
 let stats;
 try {
-  stats = await runStats({ date });
+  stats = await runStats({ date, withTechnicians: true });
 } catch (e) {
   const reason = String(e.message || e).slice(0, 200);
   log("统计失败(任务系统 list 接口可能超时/不可用): " + reason);
@@ -203,8 +275,7 @@ if (sendTo === "self") {
   const selfId = config.notify?.selfFeishuId || config.notify?.fallbackFeishuId || "";
   const digest = buildSelfDigest(stats);
   let result = null;
-  if (!selfId && !dryRun) { result = { ok: false, detail: "未配置 notify.selfFeishuId(接收人 open_id)" }; log("错误: " + result.detail); }
-  else if (dryRun) { result = { ok: true, dryRun: true, message: digest }; log(`[dry-run] 发本人:\n${digest}`); }
+  if (dryRun) { result = { ok: true, dryRun: true, message: digest }; log(`[dry-run] 发本人:\n${digest}`); }
   else if (feishuOn) { result = await sendFeishu(selfId, digest); log(`日报已发本人(${selfId.slice(0, 12)}…): ${result.ok ? "成功" : "失败 " + result.detail}`); }
   await writeFile(join(__dirname, "data", `push-log-${date}.json`), JSON.stringify({ mode: "self", recipient: selfId, result, totals: stats.totals }, null, 2));
   console.log(JSON.stringify({ ok: !!result?.ok, date, mode: "self", recipient: selfId, totals: stats.totals, result }, null, 2));

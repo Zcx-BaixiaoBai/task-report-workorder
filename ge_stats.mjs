@@ -6,6 +6,7 @@
 //   今日新增未完成 = createTime 为当天 且 taskStatus=="1"
 //   今日完成     = taskStatus=="2"(归档) 且 finishTime 为当天
 import { getToken } from "./ge_login.mjs";
+import { attributeDate } from "./ge_technicians.mjs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -112,7 +113,7 @@ export async function fetchUsers() {
   } catch { return []; }
 }
 
-export async function runStats({ date = todayCN(), asOf = null } = {}) {
+export async function runStats({ date = todayCN(), asOf = null, withTechnicians = false } = {}) {
   const [rows, tags, projects] = await Promise.all([fetchAllWorkorders(), fetchDicts(), fetchProjects()]);
   const tagMap = new Map(tags.map((t) => [t.value, t]));
   const catTagSet = new Set(tags.filter((t) => t.isCategory).map((t) => t.value));
@@ -136,6 +137,13 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
   const byTag = new Map();                                    // 全局: tagValue -> metrics
   const byProj = new Map();                                   // projectId -> {name, totals, byTag: Map}
   const urgent = [];                                          // 未完成且有期限、deadline<=报告日 的工单(逾期/今日到期)
+  // 死单/重复单分析
+  const normTitle = (s) => String(s || "").replace(/[\(（]\s*\d+\s*[\)）]\s*$/, "").trim();
+  const genericTitles = new Set(["维修报事", "设备报警", "设备告警", "报修", "报事报修", "综合维修"]);
+  for (const t of tags) genericTitles.add(t.label);
+  const stale = { count30: 0, count60: 0, maxAge: 0, oldest: [] };
+  const dupMap = new Map();
+  const dateMs = new Date(date + "T00:00:00+08:00").getTime();
   for (const r of rows) {
     // 周期任务没有子类: 按大类归到 _cat_<大类>, 其余无子类历史数据仍归"未分类"
     const cat = r.busCategory ? String(r.busCategory) : "";
@@ -143,14 +151,38 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
     if (key.startsWith("_cat_") && !tagMap.has(key)) dynLabels.set(key, r.busCategoryDesc || cat);
     const created = String(r.createTime || "").slice(0, 10);
     const finished = String(r.finishTime || "").slice(0, 10);
+    const pid = r.taskCompany ?? "_noproject";
     if (!byTag.has(key)) byTag.set(key, blank());
     accumulate(byTag.get(key), r, created, finished);
-    const pid = r.taskCompany ?? "_noproject";
     if (!byProj.has(pid)) byProj.set(pid, { id: pid, name: r.taskCompanyName || projMap.get(pid) || String(pid), totals: blank(), byTag: new Map() });
     const pj = byProj.get(pid);
     accumulate(pj.totals, r, created, finished);
     if (!pj.byTag.has(key)) pj.byTag.set(key, blank());
     accumulate(pj.byTag.get(key), r, created, finished);
+    if (r.taskStatus === "1") {
+      // 滞留天数(相对报告日)
+      const age = created ? Math.floor((dateMs - new Date(created + "T00:00:00+08:00").getTime()) / 86400000) : null;
+      if (age !== null && age >= 30) {
+        stale.count30++;
+        if (age >= 60) stale.count60++;
+        if (age > stale.maxAge) stale.maxAge = age;
+        stale.oldest.push({ id: r.taskRequestid, title: r.taskTitle || r.busCategoryDesc || "", project: r.taskCompanyName || projMap.get(pid) || String(pid), tagKey: key, age });
+        if (stale.oldest.length > 50) {
+          stale.oldest.sort((a, b) => b.age - a.age);
+          stale.oldest.length = 10;
+        }
+      }
+      // 同题重复未完成(排除"维修报事"等通用标题)
+      const nt = normTitle(r.taskTitle);
+      if (nt && !genericTitles.has(nt)) {
+        const dk = `${pid}|${nt}`;
+        if (!dupMap.has(dk)) dupMap.set(dk, { title: nt, projectId: pid, project: r.taskCompanyName || projMap.get(pid) || String(pid), tagKey: key, count: 0, ids: [], maxAge: 0 });
+        const g = dupMap.get(dk);
+        g.count++;
+        if (g.ids.length < 5) g.ids.push(r.taskRequestid);
+        if (age !== null && age > g.maxAge) g.maxAge = age;
+      }
+    }
     if (r.taskStatus === "1" && r.deadline) {
       const dl = String(r.deadline).slice(0, 10);
       if (dl <= date) {
@@ -187,7 +219,23 @@ export async function runStats({ date = todayCN(), asOf = null } = {}) {
   for (const t of tagStats) for (const k of Object.keys(totals)) totals[k] += t[k];
   urgent.sort((a, b) => (a.deadline < b.deadline ? -1 : a.deadline > b.deadline ? 1 : 0));
   const urgentSummary = { total: urgent.length, overdue: urgent.filter((u) => u.overdueDays > 0).length, dueToday: urgent.filter((u) => u.overdueDays === 0).length };
-  return { date, generatedAt: new Date().toISOString(), workorderTotal: rows.length, totals, tags: tagStats, projects: projectStats, urgent, urgentSummary };
+  stale.oldest.sort((a, b) => b.age - a.age);
+  stale.oldest = stale.oldest.slice(0, 10);
+  const dupGroups = [...dupMap.values()].filter((g) => g.count >= 2).sort((a, b) => b.count - a.count);
+  const duplicates = {
+    totalGroups: dupGroups.length,
+    totalOrders: dupGroups.reduce((s, g) => s + g.count, 0),
+    groups: dupGroups.slice(0, 20),
+  };
+  let technicians = null;
+  if (withTechnicians) {
+    try {
+      technicians = await attributeDate(rows, date);
+    } catch (e) {
+      technicians = { date, total: 0, attributed: 0, failed: 0, people: 0, today: [], rolling30: [], error: String(e.message || e).slice(0, 120) };
+    }
+  }
+  return { date, generatedAt: new Date().toISOString(), workorderTotal: rows.length, totals, tags: tagStats, projects: projectStats, urgent, urgentSummary, stale, duplicates, technicians };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
