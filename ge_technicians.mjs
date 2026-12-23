@@ -10,7 +10,7 @@ const todayCN = (d = new Date()) => d.toLocaleDateString("sv-SE", { timeZone: "A
 const config = JSON.parse(await readFile(join(__dirname, "config.json"), "utf8"));
 const API = `${config.baseUrl}${config.apiPrefix}`;
 const LEDGER_PATH = join(__dirname, "data", "technician_ledger.json");
-const IGNORED_USERS = new Set(["admin", "wyai", "system"]);
+const IGNORED_USERS = new Set(["admin", "wyai", "system", "iot", "aibj", "energy-agent"]);
 // 登录账号本人(管理者/批量导入操作人)不计入"技工完成榜"
 const SELF_USER = String(config.username || "").toLowerCase();
 
